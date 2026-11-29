@@ -36,6 +36,27 @@ static mp_obj_t store(mp_obj_t idx_obj, mp_obj_t value_obj) {
     return mp_const_none;
 }
 
+// Store the given values starting at the given index
+static mp_obj_t store_multiple(mp_obj_t start_idx_obj, mp_obj_t values_obj) {
+    if(initialized){
+        mp_obj_t *values = NULL;
+        size_t count = 0;
+        mp_obj_get_array(values_obj, &count, &values);
+        int start_idx = mp_obj_get_int(start_idx_obj);
+        int end_idx = start_idx + count; // exclusive: this idx won't be reached
+        int i;
+        if(0 <= start_idx && end_idx < size) {
+            for(i = start_idx; i < end_idx; i++){
+                float value = mp_obj_get_float(values[i - start_idx]);
+                buffer[i] = value;
+            }
+        } else {
+            return mp_const_none;
+        }
+    }
+    return mp_const_none;
+}
+
 // Retrieve the float from the given index
 static mp_obj_t retrieve_from(mp_obj_t idx_obj) {
     if(initialized){
@@ -71,6 +92,7 @@ static mp_obj_t free_buffer() {
 }
 
 static MP_DEFINE_CONST_FUN_OBJ_2(store_obj, store);
+static MP_DEFINE_CONST_FUN_OBJ_2(store_multiple_obj, store_multiple);
 static MP_DEFINE_CONST_FUN_OBJ_1(retrieve_obj, retrieve_from);
 static MP_DEFINE_CONST_FUN_OBJ_1(init_obj, init_buffer);
 static MP_DEFINE_CONST_FUN_OBJ_0(free_obj, free_buffer);
@@ -78,6 +100,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(free_obj, free_buffer);
 static const mp_rom_map_elem_t example_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_hidden_buffer) },
     { MP_ROM_QSTR(MP_QSTR_store), MP_ROM_PTR(&store_obj) },
+    { MP_ROM_QSTR(MP_QSTR_store_multiple), MP_ROM_PTR(&store_multiple_obj) },
     { MP_ROM_QSTR(MP_QSTR_retrieve_from), MP_ROM_PTR(&retrieve_obj) },
     { MP_ROM_QSTR(MP_QSTR_init_buffer), MP_ROM_PTR(&init_obj) },
     { MP_ROM_QSTR(MP_QSTR_free_buffer), MP_ROM_PTR(&free_obj) },
