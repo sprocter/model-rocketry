@@ -47,7 +47,7 @@ _RELENG_DEVELOP = const(1)
 _RELENG_TEST_NOGPS = const(2)
 _RELENG_TEST = const(3)
 _RELENG_RELEASE = const(4)
-_RELEASE_LEVEL = const(_RELENG_RELEASE)
+_RELEASE_LEVEL = const(_RELENG_DEVELOP_NOGPS)
 
 _SENSOR_FREQ_HZ = const(45)
 _PERIOD = const(1000 / _SENSOR_FREQ_HZ)
@@ -199,7 +199,7 @@ def process_reading(
     timestamp_param: bytes,
     alti_buffer: bytearray,
     mag_buffer: bytearray,
-    acc_buffer: bytearray,
+    acc_buffer: memoryview,
     hires_acc_buffer: bytearray,
     gyro_buffer: bytearray,
     fresh_gps: bool,
