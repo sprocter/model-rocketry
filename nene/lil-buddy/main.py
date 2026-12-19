@@ -97,7 +97,6 @@ _GPS_CONNECTED = False
 # times a second.
 _BUFFER_SIZE = const(2_000_000)
 _FLOATS_PER_FRAME = const(25)
-_PACK_FORMAT = const(">fffffffffffffffffffffffff")
 _EMPTY_READING = (0, 0, 0)
 _MAX_HIRES_ACCEL = const(15 * 9.80665)  # The sensor tops out at 16g and 9.80665
 # is earth's standard gravity https://en.wikipedia.org/wiki/Standard_gravity
@@ -247,70 +246,41 @@ def process_reading(
 
     if fresh_gps:
         gps.decode_reading(gps_buffer)
-    if mode == _MODE_LAUNCHPAD:
-        packed_reading = pack(
-            _PACK_FORMAT,
-            float(timestamp),
-            sens_inv[0] * lores_acc_rdg[sens_idx[0]],  # X
-            sens_inv[1] * lores_acc_rdg[sens_idx[1]],  # Y
-            sens_inv[2] * lores_acc_rdg[sens_idx[2]],  # Z
-            sens_inv[0] * hires_acc_rdg[sens_idx[0]],  # X
-            sens_inv[1] * hires_acc_rdg[sens_idx[1]],  # Y
-            sens_inv[2] * hires_acc_rdg[sens_idx[2]],  # Z
-            sens_inv[0] * gyro_rdg[sens_idx[0]],
-            sens_inv[1] * gyro_rdg[sens_idx[1]],
-            sens_inv[2] * gyro_rdg[sens_idx[2]],
-            sens_inv[0] * mag_rdg[sens_idx[0]],
-            sens_inv[1] * mag_rdg[sens_idx[1]],
-            mag_z_inv * mag_rdg[sens_idx[2]],
-            barometric_altitude,
-            gps.altitude - initial_gps_altitude,
-            ambient_temp,
-            float(gps.lat),
-            float(gps.lon),
-            tilt,
-            yaw,
-            pitch,
-            roll,
-            estimator.altitude,
-            estimator.velocity,
-            prev_frame_time,
-        )
-        ground_readings.append(packed_reading)
-    elif mode == _MODE_ASCENT or mode == _MODE_DESCENT or mode == _MODE_TOUCHDOWN:
-        idx_start = reading_num * _FLOATS_PER_FRAME
-        buff.store(idx_start + 0, float(timestamp))
-        buff.store(idx_start + 1, sens_inv[0] * lores_acc_rdg[sens_idx[0]])  # X
-        buff.store(idx_start + 2, sens_inv[1] * lores_acc_rdg[sens_idx[1]])  # Y
-        buff.store(idx_start + 3, sens_inv[2] * lores_acc_rdg[sens_idx[2]])  # Z
-        buff.store(idx_start + 4, sens_inv[0] * hires_acc_rdg[sens_idx[0]])  # X
-        buff.store(idx_start + 5, sens_inv[1] * hires_acc_rdg[sens_idx[1]])  # Y
-        buff.store(idx_start + 6, sens_inv[2] * hires_acc_rdg[sens_idx[2]])  # Z
-        buff.store(idx_start + 7, sens_inv[0] * gyro_rdg[sens_idx[0]])
-        buff.store(idx_start + 8, sens_inv[1] * gyro_rdg[sens_idx[1]])
-        buff.store(idx_start + 9, sens_inv[2] * gyro_rdg[sens_idx[2]])
-        buff.store(idx_start + 10, sens_inv[0] * mag_rdg[sens_idx[0]])
-        buff.store(idx_start + 11, sens_inv[1] * mag_rdg[sens_idx[1]])
-        buff.store(idx_start + 12, mag_z_inv * mag_rdg[sens_idx[2]])
-        buff.store(idx_start + 13, barometric_altitude)
-        buff.store(idx_start + 14, gps.altitude - initial_gps_altitude)
-        buff.store(idx_start + 15, ambient_temp)
+    if mode == _MODE_LAUNCHPAD and reading_num >= _LAUNCHPAD_READINGS:
+        reading_num = 0
+    idx_start = reading_num * _FLOATS_PER_FRAME
+    buff.store(idx_start + 0, float(timestamp))
+    buff.store(idx_start + 1, sens_inv[0] * lores_acc_rdg[sens_idx[0]])  # X
+    buff.store(idx_start + 2, sens_inv[1] * lores_acc_rdg[sens_idx[1]])  # Y
+    buff.store(idx_start + 3, sens_inv[2] * lores_acc_rdg[sens_idx[2]])  # Z
+    buff.store(idx_start + 4, sens_inv[0] * hires_acc_rdg[sens_idx[0]])  # X
+    buff.store(idx_start + 5, sens_inv[1] * hires_acc_rdg[sens_idx[1]])  # Y
+    buff.store(idx_start + 6, sens_inv[2] * hires_acc_rdg[sens_idx[2]])  # Z
+    buff.store(idx_start + 7, sens_inv[0] * gyro_rdg[sens_idx[0]])
+    buff.store(idx_start + 8, sens_inv[1] * gyro_rdg[sens_idx[1]])
+    buff.store(idx_start + 9, sens_inv[2] * gyro_rdg[sens_idx[2]])
+    buff.store(idx_start + 10, sens_inv[0] * mag_rdg[sens_idx[0]])
+    buff.store(idx_start + 11, sens_inv[1] * mag_rdg[sens_idx[1]])
+    buff.store(idx_start + 12, mag_z_inv * mag_rdg[sens_idx[2]])
+    buff.store(idx_start + 13, barometric_altitude)
+    buff.store(idx_start + 14, gps.altitude - initial_gps_altitude)
+    buff.store(idx_start + 15, ambient_temp)
 
-        # TODO: Should probably check latNS and lonEW once this has been
-        # verified to work
-        buff.store(idx_start + 16, float(gps.lat))
-        buff.store(idx_start + 17, float(gps.lon))
+    # TODO: Should probably check latNS and lonEW once this has been
+    # verified to work
+    buff.store(idx_start + 16, float(gps.lat))
+    buff.store(idx_start + 17, float(gps.lon))
 
-        buff.store(idx_start + 18, tilt)
-        buff.store(idx_start + 19, yaw)
-        buff.store(idx_start + 20, pitch)
-        buff.store(idx_start + 21, roll)
-        buff.store(idx_start + 22, estimator.altitude)
-        buff.store(idx_start + 23, estimator.velocity)
+    buff.store(idx_start + 18, tilt)
+    buff.store(idx_start + 19, yaw)
+    buff.store(idx_start + 20, pitch)
+    buff.store(idx_start + 21, roll)
+    buff.store(idx_start + 22, estimator.altitude)
+    buff.store(idx_start + 23, estimator.velocity)
 
-        buff.store(idx_start + 24, prev_frame_time)
+    buff.store(idx_start + 24, prev_frame_time)
 
-        reading_num += 1
+    reading_num += 1
 
     gc.collect()
 
@@ -491,7 +461,7 @@ def _init_radio(config: dict):
 
 def _init_devices(config: dict) -> None:
     global accel, hires_accel, alti, gyro, mag, gps, batt_monitor, clock, _GPS_CONNECTED, has_hires_accel
-    i2c = machine.I2C(scl=config["pins"]["i2c_scl"], sda=config["pins"]["i2c_sda"])
+    i2c = machine.I2C(scl=config["pins"]["i2c_scl"], sda=config["pins"]["i2c_sda"], freq = 400_000)
     connected_devices = i2c.scan()
 
     if BMP581.ADDR in connected_devices:
@@ -597,9 +567,11 @@ def _init_board(config: dict) -> None:
 
 
 def initialize():
-    global mode, reading_num, radio, initial_altitude, apogee, launch_time_ms, debounce_time, ground_readings, ascent_altis, descent_altis, init_time, estimator, previous_gps_read_ts, clock, _GPS_CONNECTED, initial_gps_altitude, initial_batt_soc, initial_mcu_temp, buzzer_pin_1, buzzer_pin_2, buzzer_freq_1, buzzer_freq_2, prev_frame_time, sens_idx, sens_inv, mag_z_inv
+    global mode, reading_num, radio, initial_altitude, apogee, launch_time_ms, debounce_time, ascent_altis, descent_altis, init_time, estimator, previous_gps_read_ts, clock, _GPS_CONNECTED, initial_gps_altitude, initial_batt_soc, initial_mcu_temp, buzzer_pin_1, buzzer_pin_2, buzzer_freq_1, buzzer_freq_2, prev_frame_time, sens_idx, sens_inv, mag_z_inv
 
     mode = _MODE_INITIALIZE
+
+    machine.freq(160_000_000)
 
     init_time = time.ticks_ms()
     launch_time_ms = init_time  # launch time will be reset when liftoff is detected
@@ -671,7 +643,6 @@ def initialize():
 
     npxl_on = True
 
-    ground_readings = deque([], _LAUNCHPAD_READINGS)
     ascent_altis = deque([], _RECENT_READINGS)
     descent_altis = deque([], _RECENT_READINGS)
 
@@ -726,14 +697,15 @@ def initialize():
 
 
 def ascent() -> None:
-    global launch_time_ms, previous_gps_read_ts, launch_time_ymdwhms, mode, disable_button
-    # Nothing really to do here -- sensors are already on, and the switch to using the PSRAM buffer is handled by the process_reading function
+    global launch_time_ms, previous_gps_read_ts, launch_time_ymdwhms, mode, disable_button, reading_num, first_ground_reading
+    mode = _MODE_ASCENT
     launch_time_ms = time.ticks_ms()
+    first_ground_reading = reading_num % _LAUNCHPAD_READINGS
+    reading_num = _LAUNCHPAD_READINGS
     previous_gps_read_ts = -101  # Force a GPS read next period
     if _GPS_CONNECTED:
         launch_time_ymdwhms = clock.datetime()
     disable_button = True
-    mode = _MODE_ASCENT
     _update_led()
 
 
@@ -779,12 +751,10 @@ def _build_header_str() -> str:
 
 def _write_data() -> None:
     time_offset_ms = time.ticks_diff(launch_time_ms, init_time)
-    adjusted_ground_readings = []
-    while len(ground_readings) > 0:
-        entry = ground_readings.popleft()
-        unpacked = list(unpack(_PACK_FORMAT, entry))
-        unpacked[0] -= time_offset_ms
-        adjusted_ground_readings.append(pack(_PACK_FORMAT, *unpacked))
+    for i in range(_LAUNCHPAD_READINGS):
+        old_ts = buff.retrieve_from(i * _FLOATS_PER_FRAME)
+        new_ts = old_ts - time_offset_ms
+        buff.store(i * _FLOATS_PER_FRAME, new_ts)
 
     header_str = _build_header_str()
 
@@ -823,10 +793,13 @@ def _write_data() -> None:
     else:
         if header_str is not None:
             print(header_str, end="")
-        for packed_reading in adjusted_ground_readings:
-            print(", ".join(str(x) for x in unpack(_PACK_FORMAT, packed_reading)))
         reading = [0.0] * _FLOATS_PER_FRAME
-        for i in range(reading_num):
+        for i in range(_LAUNCHPAD_READINGS):
+            k = (i + first_ground_reading) % _LAUNCHPAD_READINGS
+            for j in range(_FLOATS_PER_FRAME):
+                reading[j] = buff.retrieve_from(k * _FLOATS_PER_FRAME + j)
+            print(", ".join(str(x) for x in reading))
+        for i in range(_LAUNCHPAD_READINGS, reading_num):
             for j in range(_FLOATS_PER_FRAME):
                 reading[j] = buff.retrieve_from(i * _FLOATS_PER_FRAME + j)
             print(", ".join(str(x) for x in reading))
