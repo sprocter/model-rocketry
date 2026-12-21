@@ -18,6 +18,7 @@ from neopixel import NeoPixel
 from collections import deque
 from micropython import const
 from sys import print_exception
+from math import ceil
 
 from bmp581 import BMP581
 from adxl375 import ADXL375
@@ -96,11 +97,12 @@ _GPS_CONNECTED = False
 # This gives us almost half an hour of data storing 25 values per reading, 45
 # times a second.
 _BUFFER_SIZE = const(2_000_000)
-_FLOATS_PER_FRAME = const(25)
+_FLOATS_PER_FRAME = const(79)
 _EMPTY_READING = (0, 0, 0)
 _MAX_HIRES_ACCEL = const(15 * 9.80665)  # The sensor tops out at 16g and 9.80665
 # is earth's standard gravity https://en.wikipedia.org/wiki/Standard_gravity
-
+_LORES_ACC_FREQ_HZ = const(800)
+_LORES_ACC_RDGS_PER_FRAME = ceil(1/((1/_LORES_ACC_FREQ_HZ)/(1/_SENSOR_FREQ_HZ)))
 
 ####################################
 # BEGIN Interrupt Service Routines #
@@ -228,6 +230,14 @@ def process_reading(
     else:
         acc_rdg = lores_acc_rdg
 
+    acc_tups = len(lores_acc_rdg[3])
+    if acc_tups != _LORES_ACC_RDGS_PER_FRAME:
+        if acc_tups < _LORES_ACC_RDGS_PER_FRAME:
+            lores_acc_rdg[3].extend([(0.0, 0.0, 0.0)] * (_LORES_ACC_RDGS_PER_FRAME - acc_tups))
+        else:# acc_tups > _LORES_ACC_RDGS_PER_FRAME
+            del(lores_acc_rdg[3][-1 * (acc_tups - _LORES_ACC_RDGS_PER_FRAME):])
+
+
     gyro_rdg = gyro.decode_gyro(gyro_buffer)
     ahrs.update(gyro_rdg, acc_rdg, mag_rdg)
     [roll, pitch, yaw, tilt] = ahrs.get_euler()
@@ -249,36 +259,41 @@ def process_reading(
     if mode == _MODE_LAUNCHPAD and reading_num >= _LAUNCHPAD_READINGS:
         reading_num = 0
     idx_start = reading_num * _FLOATS_PER_FRAME
-    buff.store(idx_start + 0, float(timestamp))
-    buff.store(idx_start + 1, sens_inv[0] * lores_acc_rdg[sens_idx[0]])  # X
-    buff.store(idx_start + 2, sens_inv[1] * lores_acc_rdg[sens_idx[1]])  # Y
-    buff.store(idx_start + 3, sens_inv[2] * lores_acc_rdg[sens_idx[2]])  # Z
-    buff.store(idx_start + 4, sens_inv[0] * hires_acc_rdg[sens_idx[0]])  # X
-    buff.store(idx_start + 5, sens_inv[1] * hires_acc_rdg[sens_idx[1]])  # Y
-    buff.store(idx_start + 6, sens_inv[2] * hires_acc_rdg[sens_idx[2]])  # Z
-    buff.store(idx_start + 7, sens_inv[0] * gyro_rdg[sens_idx[0]])
-    buff.store(idx_start + 8, sens_inv[1] * gyro_rdg[sens_idx[1]])
-    buff.store(idx_start + 9, sens_inv[2] * gyro_rdg[sens_idx[2]])
-    buff.store(idx_start + 10, sens_inv[0] * mag_rdg[sens_idx[0]])
-    buff.store(idx_start + 11, sens_inv[1] * mag_rdg[sens_idx[1]])
-    buff.store(idx_start + 12, mag_z_inv * mag_rdg[sens_idx[2]])
-    buff.store(idx_start + 13, barometric_altitude)
-    buff.store(idx_start + 14, gps.altitude - initial_gps_altitude)
-    buff.store(idx_start + 15, ambient_temp)
+    floats_to_store = [0.0] * _FLOATS_PER_FRAME
+
+    floats_to_store[0] = float(timestamp)
+    floats_to_store[1] = sens_inv[0] * lores_acc_rdg[sens_idx[0]]  # X
+    floats_to_store[2] = sens_inv[1] * lores_acc_rdg[sens_idx[1]]  # Y
+    floats_to_store[3] = sens_inv[2] * lores_acc_rdg[sens_idx[2]]  # Z
+    floats_to_store[4] = sens_inv[0] * hires_acc_rdg[sens_idx[0]]  # X
+    floats_to_store[5] = sens_inv[1] * hires_acc_rdg[sens_idx[1]]  # Y
+    floats_to_store[6] = sens_inv[2] * hires_acc_rdg[sens_idx[2]]  # Z
+    floats_to_store[7] = sens_inv[0] * gyro_rdg[sens_idx[0]]
+    floats_to_store[8] = sens_inv[1] * gyro_rdg[sens_idx[1]]
+    floats_to_store[9] = sens_inv[2] * gyro_rdg[sens_idx[2]]
+    floats_to_store[10] = sens_inv[0] * mag_rdg[sens_idx[0]]
+    floats_to_store[11] = sens_inv[1] * mag_rdg[sens_idx[1]]
+    floats_to_store[12] = mag_z_inv * mag_rdg[sens_idx[2]]
+    floats_to_store[13] = barometric_altitude
+    floats_to_store[14] = gps.altitude - initial_gps_altitude
+    floats_to_store[15] = ambient_temp
 
     # TODO: Should probably check latNS and lonEW once this has been
     # verified to work
-    buff.store(idx_start + 16, float(gps.lat))
-    buff.store(idx_start + 17, float(gps.lon))
+    floats_to_store[16] = float(gps.lat)
+    floats_to_store[17] = float(gps.lon)
 
-    buff.store(idx_start + 18, tilt)
-    buff.store(idx_start + 19, yaw)
-    buff.store(idx_start + 20, pitch)
-    buff.store(idx_start + 21, roll)
-    buff.store(idx_start + 22, estimator.altitude)
-    buff.store(idx_start + 23, estimator.velocity)
+    floats_to_store[18] = tilt
+    floats_to_store[19] = yaw
+    floats_to_store[20] = pitch
+    floats_to_store[21] = roll
+    floats_to_store[22] = estimator.altitude
+    floats_to_store[23] = estimator.velocity
 
-    buff.store(idx_start + 24, prev_frame_time)
+    floats_to_store[24] = prev_frame_time
+    floats_to_store[25:79] = [x for xs in lores_acc_rdg[3] for x in xs]
+
+    buff.store_multiple(idx_start, floats_to_store)
 
     reading_num += 1
 

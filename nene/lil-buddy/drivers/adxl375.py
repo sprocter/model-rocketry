@@ -103,7 +103,7 @@ class ADXL375:
             (sum(xs) / count),
             (sum(ys) / count),
             (sum(zs) / count),
-            count,
+            list(zip(xs, ys, zs))
         )
 
     @property
