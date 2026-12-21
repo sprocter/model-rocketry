@@ -34,7 +34,6 @@ import time, gc, json, vfs, machine, network, uftpd, os, deflate, esp32, random,
 import hidden_buffer as buff
 import fusion_wrapper as ahrs
 
-
 _MODE_INITIALIZE = const(0)
 _MODE_LAUNCHPAD = const(1)
 _MODE_ASCENT = const(2)
@@ -97,12 +96,16 @@ _GPS_CONNECTED = False
 # This gives us almost half an hour of data storing 25 values per reading, 45
 # times a second.
 _BUFFER_SIZE = const(2_000_000)
-_FLOATS_PER_FRAME = const(79)
+_FLOATS_PER_FRAME = const(193)
 _EMPTY_READING = (0, 0, 0)
 _MAX_HIRES_ACCEL = const(15 * 9.80665)  # The sensor tops out at 16g and 9.80665
 # is earth's standard gravity https://en.wikipedia.org/wiki/Standard_gravity
 _LORES_ACC_FREQ_HZ = const(800)
-_LORES_ACC_RDGS_PER_FRAME = ceil(1/((1/_LORES_ACC_FREQ_HZ)/(1/_SENSOR_FREQ_HZ)))
+_HIRES_ACC_FREQ_HZ = const(833)
+_GYRO_FREQ_HZ = const(833)
+_LORES_ACC_RDGS_PER_FRAME = ceil(1 / ((1 / _LORES_ACC_FREQ_HZ) / (1 / _SENSOR_FREQ_HZ)))
+_HIRES_ACC_RDGS_PER_FRAME = ceil(1 / ((1 / _HIRES_ACC_FREQ_HZ) / (1 / _SENSOR_FREQ_HZ)))
+_GYRO_RDGS_PER_FRAME = ceil(1 / ((1 / _GYRO_FREQ_HZ) / (1 / _SENSOR_FREQ_HZ)))
 
 ####################################
 # BEGIN Interrupt Service Routines #
@@ -126,16 +129,8 @@ def get_sensor_readings(timer: Timer) -> None:
     timestamp = time.ticks_diff(time.ticks_ms(), launch_time_ms)
     alti.read_raw()
     accel.read_raw()
-    if has_hires_accel:
-        hires_accel.read_raw()
-        hires_accel_buffer = hires_accel.buffer
-    else:
-        hires_accel_buffer = None
-    # Devices burst read all their values into one buffer -- we only decode
-    # what we need. So, if the accel and gyro are aliased, we should not
-    # trigger a second read.
-    if accel != gyro and not has_hires_accel:
-        gyro.read_raw()
+    hires_accel.read_raw()
+    hires_accel_buffer = hires_accel.buffer
     mag.read_raw()
 
     fresh_gps = False
@@ -151,9 +146,10 @@ def get_sensor_readings(timer: Timer) -> None:
         timestamp.to_bytes(3, "little"),
         alti.buffer,
         mag.buffer,
+        accel.buffer_count,
         accel.buffer,
+        hires_accel.buffer_count,
         hires_accel_buffer,
-        gyro.buffer,
         fresh_gps,
         gps.buffer,
     )
@@ -200,9 +196,10 @@ def process_reading(
     timestamp_param: bytes,
     alti_buffer: bytearray,
     mag_buffer: bytearray,
+    acc_count: int,
     acc_buffer: memoryview,
-    hires_acc_buffer: bytearray,
-    gyro_buffer: bytearray,
+    hires_acc_count: int,
+    hires_acc_buffer: memoryview,
     fresh_gps: bool,
     gps_buffer: bytearray,
 ) -> None:
@@ -215,30 +212,44 @@ def process_reading(
 
     mag_rdg = mag.decode_mag(mag_buffer)
 
-    lores_acc_rdg = accel.decode_accel(acc_buffer)
-    hires_acc_rdg = _EMPTY_READING
-    if has_hires_accel:
-        hires_acc_rdg = hires_accel.decode_accel(hires_acc_buffer)
-        if (
-            (abs(hires_acc_rdg[sens_idx[0]]) < _MAX_HIRES_ACCEL)
-            and (abs(hires_acc_rdg[sens_idx[1]]) < _MAX_HIRES_ACCEL)
-            and (abs(hires_acc_rdg[sens_idx[2]]) < _MAX_HIRES_ACCEL)
-        ):
-            acc_rdg = hires_acc_rdg
-        else:
-            acc_rdg = lores_acc_rdg
+    lores_acc_rdg = accel.decode_accel(acc_count, acc_buffer)
+    imu_rdg = hires_accel.decode_fifo(hires_acc_count, hires_acc_buffer)
+    gyro_rdg = imu_rdg[0]
+    hires_acc_rdg = imu_rdg[1]
+    if (
+        (abs(hires_acc_rdg[sens_idx[0]]) < _MAX_HIRES_ACCEL)
+        and (abs(hires_acc_rdg[sens_idx[1]]) < _MAX_HIRES_ACCEL)
+        and (abs(hires_acc_rdg[sens_idx[2]]) < _MAX_HIRES_ACCEL)
+    ):
+        acc_rdg = hires_acc_rdg
     else:
-        acc_rdg = lores_acc_rdg
+        acc_rdg = (lores_acc_rdg[0], lores_acc_rdg[1], lores_acc_rdg[2])
 
-    acc_tups = len(lores_acc_rdg[3])
-    if acc_tups != _LORES_ACC_RDGS_PER_FRAME:
-        if acc_tups < _LORES_ACC_RDGS_PER_FRAME:
-            lores_acc_rdg[3].extend([(0.0, 0.0, 0.0)] * (_LORES_ACC_RDGS_PER_FRAME - acc_tups))
-        else:# acc_tups > _LORES_ACC_RDGS_PER_FRAME
-            del(lores_acc_rdg[3][-1 * (acc_tups - _LORES_ACC_RDGS_PER_FRAME):])
+    lores_acc_tups = len(lores_acc_rdg[3])
+    if lores_acc_tups != _LORES_ACC_RDGS_PER_FRAME:
+        if lores_acc_tups < _LORES_ACC_RDGS_PER_FRAME:
+            lores_acc_rdg[3].extend(
+                [(0.0, 0.0, 0.0)] * (_LORES_ACC_RDGS_PER_FRAME - lores_acc_tups)
+            )
+        else:  # acc_tups > _LORES_ACC_RDGS_PER_FRAME
+            del lores_acc_rdg[3][-1 * (lores_acc_tups - _LORES_ACC_RDGS_PER_FRAME) :]
 
+    gyro_tups = len(imu_rdg[2])
+    if gyro_tups != _GYRO_RDGS_PER_FRAME:
+        if gyro_tups < _GYRO_RDGS_PER_FRAME:
+            imu_rdg[2].extend([(0.0, 0.0, 0.0)] * (_GYRO_RDGS_PER_FRAME - gyro_tups))
+        else:  # gyro_tups > _GYRO_RDGS_PER_FRAME
+            del imu_rdg[2][-1 * (gyro_tups - _GYRO_RDGS_PER_FRAME) :]
 
-    gyro_rdg = gyro.decode_gyro(gyro_buffer)
+    hires_acc_tups = len(imu_rdg[3])
+    if hires_acc_tups != _HIRES_ACC_RDGS_PER_FRAME:
+        if hires_acc_tups < _HIRES_ACC_RDGS_PER_FRAME:
+            imu_rdg[3].extend(
+                [(0.0, 0.0, 0.0)] * (_HIRES_ACC_RDGS_PER_FRAME - hires_acc_tups)
+            )
+        else:  # acc_tups > _HIRES_ACC_RDGS_PER_FRAME
+            del imu_rdg[3][-1 * (hires_acc_tups - _HIRES_ACC_RDGS_PER_FRAME) :]
+
     ahrs.update(gyro_rdg, acc_rdg, mag_rdg)
     [roll, pitch, yaw, tilt] = ahrs.get_euler()
 
@@ -292,6 +303,8 @@ def process_reading(
 
     floats_to_store[24] = prev_frame_time
     floats_to_store[25:79] = [x for xs in lores_acc_rdg[3] for x in xs]
+    floats_to_store[79:136] = [x for xs in imu_rdg[2] for x in xs]
+    floats_to_store[136:193] = [x for xs in imu_rdg[3] for x in xs]
 
     buff.store_multiple(idx_start, floats_to_store)
 
@@ -351,7 +364,7 @@ def send_message() -> None:
         retries += 1
 
     if retries >= 30 or not (hasattr(gps, "valid") and gps.valid):
-        payload = pack(">fHHBHHB", 0.0, 0, 0, ord('X'), 0, 0, ord('X'))
+        payload = pack(">fHHBHHB", 0.0, 0, 0, ord("X"), 0, 0, ord("X"))
     else:
         lat_str = gps.lat
         lat_dir = ord(gps.latNS)
@@ -366,6 +379,7 @@ def send_message() -> None:
     message = encryptor.encrypt(payload + bytes(pad))
 
     radio.send(message)
+
 
 def _update_led() -> None:
     if have_neopixel:
@@ -413,19 +427,12 @@ def _toggle_led(led_on: bool) -> None:
         leds[0](led_on)
 
 
-def _init_radio(config: dict):
+def _init_radio(config: dict, spi: SPI):
     global radio, encryptor
 
-    spi_bus = 1
-    baud_rate = 2_000_000
-    polarity = 0
-    phase = 0
     tcxo_mv = (
         3300 - 200
     )  # "TCXO voltage should always be 200 mV less than the VCC to ensure proper operation" -- 1262 datasheet, page 7
-    clk = Pin(int(config["pins"]["spi_clk"]))
-    mosi = Pin(int(config["pins"]["spi_mosi"]))
-    miso = Pin(int(config["pins"]["spi_miso"]))
     cs = Pin(int(config["pins"]["lora_cs"]))
     irq = Pin(int(config["pins"]["lora_dio1"]))
     rst = Pin(int(config["pins"]["lora_rst"]))
@@ -453,15 +460,7 @@ def _init_radio(config: dict):
     }
 
     radio = SX1262(
-        spi=SPI(
-            spi_bus,
-            baudrate=baud_rate,
-            polarity=polarity,
-            phase=phase,
-            miso=miso,
-            mosi=mosi,
-            sck=clk,
-        ),
+        spi=spi,
         cs=cs,
         busy=gpio,
         dio1=irq,
@@ -476,7 +475,22 @@ def _init_radio(config: dict):
 
 def _init_devices(config: dict) -> None:
     global accel, hires_accel, alti, gyro, mag, gps, batt_monitor, clock, _GPS_CONNECTED, has_hires_accel
-    i2c = machine.I2C(scl=config["pins"]["i2c_scl"], sda=config["pins"]["i2c_sda"], freq = 400_000)
+    i2c = machine.I2C(
+        scl=config["pins"]["i2c_scl"], sda=config["pins"]["i2c_sda"], freq=400_000
+    )
+
+    ism_cs = Pin(4, mode=Pin.OUT, value=1)
+    spi = machine.SPI(
+        2,
+        sck=Pin(7, Pin.OUT),
+        mosi=Pin(9, Pin.OUT),
+        miso=Pin(8),
+        baudrate=5_000_000,
+        polarity=0,
+        phase=0,
+        bits=8,
+        firstbit=machine.SPI.MSB,
+    )
     connected_devices = i2c.scan()
 
     if BMP581.ADDR in connected_devices:
@@ -503,41 +517,14 @@ def _init_devices(config: dict) -> None:
     if ADXL375.ADDR in connected_devices:
         accel = ADXL375(i2c)
         accel.initialize(config["ADXL375"])
-    elif ICM20649.ADDR in connected_devices:
-        accel = ICM20649(i2c)
-        accel.initialize(config["ICM20649"])
-    elif ISM330DHCX.ADDR in connected_devices:
-        accel = ISM330DHCX(i2c)
-        accel.initialize(config["ISM330DHCX"])
     else:
-        raise OSError(f"No accelerometer connected!")
+        raise OSError(f"No high-range / low-resolution accelerometer connected!")
 
-    if ISM330DHCX.ADDR in connected_devices and not isinstance(accel, ISM330DHCX):
-        has_hires_accel = True
-        hires_accel = ISM330DHCX(i2c)
-        hires_accel.initialize(config["ISM330DHCX"])
-    else:
-        has_hires_accel = False
+    has_hires_accel = True
+    hires_accel = ISM330DHCX(ism_cs, spi)
+    hires_accel.initialize(config["ISM330DHCX"])
 
-    # Both ISM330DHCX and ICM20649 have the same range, but the ISM330DHCX is
-    # more accurate, so we prefer it. We also alias the object if we are using
-    # the same device for the accelerometer and gyroscope.
-    if ISM330DHCX.ADDR in connected_devices:
-        if isinstance(accel, ISM330DHCX):
-            gyro = accel
-        else:
-            gyro = hires_accel
-            gyro.initialize(config["ISM330DHCX"])
-    elif ICM20649.ADDR in connected_devices:
-        if isinstance(accel, ICM20649):
-            gyro = accel
-        else:
-            gyro = ICM20649(i2c)
-            gyro.initialize(config["ICM20649"])
-    else:
-        raise OSError(f"No gyroscope connected!")
-
-    _init_radio(config)
+    _init_radio(config, spi)
 
     # Even though the battery monitor is on the board, it communicates via I2C
     # so we initialize it here, rather than _init_board
@@ -586,7 +573,7 @@ def initialize():
 
     mode = _MODE_INITIALIZE
 
-    machine.freq(160_000_000)
+    machine.freq(240_000_000)
 
     init_time = time.ticks_ms()
     launch_time_ms = init_time  # launch time will be reset when liftoff is detected
@@ -616,7 +603,7 @@ def initialize():
 
     # Initialization parameters for the AHRS / "Fusion" module
     gain = 0.4
-    gyro_range = 4000.0 # Consider setting to 0 to disable this -- if we exceed 98% of the gyro range, the AHRS resets, which disables accelerometer rejection. That feature is extremely necessary under the significant, sustained acceleration and deceleration experienced by a rocket.
+    gyro_range = 4000.0  # Consider setting to 0 to disable this -- if we exceed 98% of the gyro range, the AHRS resets, which disables accelerometer rejection. That feature is extremely necessary under the significant, sustained acceleration and deceleration experienced by a rocket.
     accelerometer_reject = 10.0
     magnetometer_reject = 10.0
     rejection_timeout = 10.0  # Go higher? Like 15?

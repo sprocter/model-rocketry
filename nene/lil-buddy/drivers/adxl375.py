@@ -34,6 +34,7 @@ _MAX_FIFO_READINGS = const(32)
 _BYTES_PER_READING = const(6)
 _MAX_FIFO_SIZE = const(_MAX_FIFO_READINGS * _BYTES_PER_READING)
 
+
 class ADXL375:
 
     ADDR = const(0x53)
@@ -44,7 +45,7 @@ class ADXL375:
         self.y_err = 0.0
         self.z_err = 0.0
         self.buffer = memoryview(bytearray(_MAX_FIFO_SIZE))
-        self.buffer_count = 0 # Number of valid readings in the buffer
+        self.buffer_count = 0  # Number of valid readings in the buffer
 
     def initialize(self, offsets: dict) -> None:
         if ADDR not in self.i2c.scan():
@@ -74,21 +75,22 @@ class ADXL375:
         j6 = 0
         while j < fifo_count:
             j6_1 = j6 + 6
-            self.i2c.readfrom_mem_into(ADDR, _ADXL375_DATAX0, self.buffer[j6 : j6_1])
+            self.i2c.readfrom_mem_into(ADDR, _ADXL375_DATAX0, self.buffer[j6:j6_1])
             j6 = j6_1
             j += 1
 
     @micropython.native
-    def decode_accel(self, reading: bytearray) -> tuple[float, float, float, int]:
-        count = self.buffer_count
-        xs = [0 for x in range(count)]
-        ys = [0 for x in range(count)]
-        zs = [0 for x in range(count)]
+    def decode_accel(
+        self, count: int, reading: memoryview
+    ) -> tuple[float, float, float, list[tuple[float, float, float]]]:
+        xs = [0.0 for x in range(count)]
+        ys = [0.0 for x in range(count)]
+        zs = [0.0 for x in range(count)]
         i = 0
         i6 = 0
         while i < count:
             i6_1 = i6 + 6
-            unpacked_reading = unpack("<hhh", reading[i6 : i6_1])
+            unpacked_reading = unpack("<hhh", reading[i6:i6_1])
             # Remap axes to support horizontal mounting.
             # X -> Y, Y-> X, Z -> -Z
             #     # unpacked_reading[0] * _ACCEL_ADJUST - self.x_err,
@@ -103,7 +105,7 @@ class ADXL375:
             (sum(xs) / count),
             (sum(ys) / count),
             (sum(zs) / count),
-            list(zip(xs, ys, zs))
+            list(zip(xs, ys, zs)),
         )
 
     @property
