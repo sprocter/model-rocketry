@@ -761,37 +761,18 @@ def _write_data() -> None:
     header_str = _build_header_str()
 
     if _RELEASE_LEVEL == _RELENG_RELEASE:
-        # Expect filenames of the form 'launch-XXXX.csv'
-        prev_launches = sorted(
-            list(
-                filter(
-                    lambda y: y.startswith("launch-") and y.endswith(".csv.gz"),
-                    os.listdir(),
-                )
-            )
-        )
-        if len(prev_launches) == 0:
-            launch_num = 1
-        else:
-            launch_num = int(prev_launches[-1][-11:-7]) + 1
-
-        with open(f"launch-{launch_num:04d}.csv.gz", "wb") as f:
-            with deflate.DeflateIO(f, deflate.GZIP, 8) as d:
-                d.write(header_str.encode("utf-8"))
-                for packed_reading in adjusted_ground_readings:
-                    d.write(
-                        (
-                            ", ".join(
-                                str(x) for x in unpack(_PACK_FORMAT, packed_reading)
-                            )
-                            + "\n"
-                        ).encode("utf-8")
-                    )
-                reading = [0.0] * _FLOATS_PER_FRAME
-                for i in range(reading_num):
-                    for j in range(_FLOATS_PER_FRAME):
-                        reading[j] = buff.retrieve_from(i * _FLOATS_PER_FRAME + j)
-                    d.write((", ".join(str(x) for x in reading) + "\n").encode("utf-8"))
+        reading = [0.0] * _FLOATS_PER_FRAME
+        fmt = '<' + 'f' * _FLOATS_PER_FRAME
+        with open(f"launchdata.bin", "wb") as f:
+            for i in range(_LAUNCHPAD_READINGS):
+                k = (i + first_ground_reading) % _LAUNCHPAD_READINGS
+                for j in range(_FLOATS_PER_FRAME):
+                    reading[j] = buff.retrieve_from(k * _FLOATS_PER_FRAME + j)
+                f.write(pack(fmt, *reading))
+            for i in range(_LAUNCHPAD_READINGS, reading_num):
+                for j in range(_FLOATS_PER_FRAME):
+                    reading[j] = buff.retrieve_from(i * _FLOATS_PER_FRAME + j)
+                f.write(pack(fmt, *reading))
     else:
         if header_str is not None:
             print(header_str, end="")

@@ -22,12 +22,23 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import AutoMinorLocator
 import io
 import base64
+import struct
 
 
 M_2_F = 3.280839895
 MS_2_MPH = 2.2369362921
 MSS_2_G = 0.1019716213
 SENS_HZ = 45  # Sensor readings per second
+_FLOATS_PER_FRAME = 193
+
+def generate_csv(filename: str) -> None:
+    fmt = '<' + 'f' * _FLOATS_PER_FRAME
+    with open(filename, "rb") as input_file:
+        with open(filename[:-4] + ".csv", "wt") as output_file:
+            while frame_data := input_file.read(_FLOATS_PER_FRAME * 4):
+                frame_floats = struct.unpack(fmt, frame_data)
+                output_file.write(', '.join(str(x) for x in frame_floats) + '\n');
+    return filename[:-4] + ".csv"
 
 
 def parse_csv_header(header: str) -> dict:
@@ -651,8 +662,9 @@ def write_html(data: list) -> None:
         htmlfile.write(html)
 
 
-filename = sys.argv[1]
-parsed_csv = parse_csv(filename)
-fixed_csv = fix_timestamp(parsed_csv)
-write_html(fixed_csv)
-write_kml(fixed_csv)
+bin_filename = sys.argv[1]
+csv_filename = generate_csv(bin_filename)
+# parsed_csv = parse_csv(csv_filename)
+# fixed_csv = fix_timestamp(parsed_csv)
+# write_html(fixed_csv)
+# write_kml(fixed_csv)
